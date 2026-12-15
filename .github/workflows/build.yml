@@ -47,6 +47,11 @@ on:
         required: true
         default: true
         type: boolean
+      bbr:
+        description: "TCP BBR congestion control (default instead of cubic)"
+        required: true
+        default: true
+        type: boolean
       power_profile:
         description: "Power profile: less heat, longer battery"
         required: true
@@ -228,6 +233,23 @@ jobs:
           grep -n -A12 '^config LSM$' common/security/Kconfig | grep default
           echo "CONFIG_BBG=y" >> common/arch/arm64/configs/gki_defconfig
 
+      - name: Add BBR
+        if: ${{ inputs.bbr }}
+        run: |
+          set -euo pipefail
+          cd ~/kernel/common
+          DEF=arch/arm64/configs/gki_defconfig
+          # remove old entries so they don't conflict
+          sed -i -E '/^(# )?CONFIG_(TCP_CONG_ADVANCED|TCP_CONG_BBR|DEFAULT_BBR|DEFAULT_CUBIC|DEFAULT_RENO|DEFAULT_TCP_CONG|NET_SCH_FQ)[= ]/d' $DEF
+          cat >> $DEF <<'CFG'
+          CONFIG_TCP_CONG_ADVANCED=y
+          CONFIG_TCP_CONG_BBR=y
+          CONFIG_DEFAULT_BBR=y
+          CONFIG_DEFAULT_TCP_CONG="bbr"
+          CONFIG_NET_SCH_FQ=y
+          CFG
+          tail -6 $DEF
+
       - name: Apply Robinhood changes
         run: |
           OPLUS=n
@@ -253,6 +275,7 @@ jobs:
           OBJS=""
           [ "${{ inputs.oplus_compat }}" = "true" ] && OBJS="$OBJS drivers/robinhood/"
           [ "${{ inputs.root }}" = "kernelsu-next-susfs" ] && OBJS="$OBJS fs/"
+          [ "${{ inputs.bbr }}" = "true" ] && OBJS="$OBJS net/ipv4/tcp_bbr.o"
           [ -n "$OBJS" ] && $M $OBJS
           rm -rf ~/qc
 
@@ -305,7 +328,7 @@ jobs:
           # and don't stop on new warnings from a newer compiler
           scripts/config --file $HOME/out/.config -d TRIM_UNUSED_KSYMS -d LTO_CLANG_FULL -e LTO_CLANG_THIN -d WERROR
           $M olddefconfig
-          grep -E '^CONFIG_(LTO_CLANG|KSU|KSU_SUSFS|BBG|LOCALVERSION)=' $HOME/out/.config || true
+          grep -E '^CONFIG_(LTO_CLANG|KSU|KSU_SUSFS|BBG|LOCALVERSION|TCP_CONG_BBR|DEFAULT_TCP_CONG)=' $HOME/out/.config || true
           $M Image
           mkdir -p ~/kernel/dist && cp $HOME/out/arch/arm64/boot/Image ~/kernel/dist/Image
 
